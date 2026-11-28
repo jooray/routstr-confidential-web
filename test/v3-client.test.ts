@@ -637,6 +637,22 @@ describe("requests the client refuses before anything is sent", () => {
   });
 });
 
+describe("the offer cache", () => {
+  it("verifies a cached offer without sig_payload again (the envelope is the signed text)", async () => {
+    const offer = signedV3Offer(ONLY_11);
+    delete offer.sig_payload;
+    let fetches = 0;
+    globalThis.fetch = (async () => {
+      fetches++;
+      return new Response(JSON.stringify(offer), { status: 200 });
+    }) as typeof fetch;
+    const c = client();
+    await expect(c.offer()).resolves.toBeTruthy();
+    await expect(c.offer()).resolves.toBeTruthy();
+    expect(fetches).toBe(1);
+  });
+});
+
 describe("a node whose offer cannot be fetched", () => {
   it("is not asked again while it cools down", async () => {
     let fetches = 0;

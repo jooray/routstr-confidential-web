@@ -595,7 +595,8 @@ export class ConfidentialClient {
   readonly api: NodeApi;
   credential?: string;
   private readonly opts: ConfidentialClientOptions;
-  private offerCache?: { offer: VerifiedOffer; at: number };
+  /** The verified offer, and the node's own bytes it is verified again from. */
+  private offerCache?: { offer: VerifiedOffer; raw: unknown; at: number };
   private modelsCache?: { models: NodeModel[]; at: number };
   private outdatedReported = false;
   readonly pool: ConnectionPool<ConfidentialConnection>;
@@ -694,7 +695,7 @@ export class ConfidentialClient {
   async offer(fresh = false): Promise<VerifiedOffer> {
     const policy = { pinnedPubkeys: this.opts.nodePubkeys, trustedHosts: this.opts.trustedHosts };
     const hit = this.offerCache;
-    if (!fresh && hit && Date.now() - hit.at < 30_000) return verifyConfidentialOffer(hit.offer, policy);
+    if (!fresh && hit && Date.now() - hit.at < 30_000) return verifyConfidentialOffer(hit.raw, policy);
     // A node whose offer could not be fetched lately is not asked again for
     // `OFFER_RETRY_MS`: each request would otherwise wait for it before failing.
     const cool = offerUnreachable.get(this.node);
@@ -706,9 +707,10 @@ export class ConfidentialClient {
       );
     }
     try {
-      const offer = await fetchConfidentialOffer(this.node, { ...policy, fetchImpl: this.opts.fetchImpl });
+      let raw: unknown;
+      const offer = await fetchConfidentialOffer(this.node, { ...policy, fetchImpl: this.opts.fetchImpl, onVerified: (r) => (raw = r) });
       offerUnreachable.delete(this.node);
-      this.offerCache = { offer, at: Date.now() };
+      this.offerCache = { offer, raw, at: Date.now() };
       return offer;
     } catch (e) {
       if (e instanceof OfferUnavailableError) offerUnreachable.set(this.node, { at: Date.now(), error: e });
