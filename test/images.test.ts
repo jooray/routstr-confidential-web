@@ -20,7 +20,7 @@ import {
 } from "../src/offer.js";
 import { NODE_PUB, signedV3Offer } from "./fixtures/v3.js";
 import { verifyFlatReceipt } from "../src/receipt.js";
-import { base64ToBytes, planImageRequest } from "../src/images.js";
+import { base64ToBytes, planImageRequest, resolutionFromSize } from "../src/images.js";
 import { checkImageResponse, imageOutcome } from "../src/wire.js";
 import { parseHttpResponse } from "../src/suffix.js";
 import { ProofChannel } from "../src/zkchan.js";
@@ -96,6 +96,15 @@ describe("variant choice", () => {
     expect(() => chooseImageVariant(IMAGES, "nano-banana-pro", { params: { resolution: "4K" } })).toThrow(/no image variant/);
     expect(() => chooseImageVariant(IMAGES, "z-image-turbo", { params: { format: "png" } })).toThrow(/no image variant/);
     expect(() => chooseImageVariant(IMAGES, "nope")).toThrow(/does not serve/);
+  });
+
+  it("a model named like an Object member is not in the price list; a size has an area", () => {
+    for (const model of ["hasOwnProperty", "constructor", "__proto__", "toString"]) {
+      expect(() => chooseImageVariant(IMAGES, model), model).toThrow(/does not serve/);
+      expect(() => planImageRequest(IMAGES, { model, prompt: "p" }), model).toThrow(/does not serve/);
+    }
+    expect(resolutionFromSize("1024x1024")).toBe("1K");
+    for (const size of ["0x0", "0x1024", "1024x0"]) expect(() => resolutionFromSize(size), size).toThrow(/area/);
   });
 
   it("prices a request at the signed per-image price plus the session fee", () => {

@@ -66,8 +66,9 @@ export function chooseImageVariant(
   model: string,
   want: { variant?: string; params?: Record<string, unknown> } = {},
 ): ConfidentialImageVariant {
-  const variants = images.price_list[model];
-  if (!variants || variants.length === 0) {
+  // Own entries only: a model named like an Object.prototype member is not a price list.
+  const variants = Object.prototype.hasOwnProperty.call(images.price_list, model) ? images.price_list[model] : undefined;
+  if (!Array.isArray(variants) || variants.length === 0) {
     throw new SessionProtocolError(`the node does not serve ${model} for confidential images`);
   }
   if (want.variant !== undefined) {
@@ -110,6 +111,7 @@ export function resolutionFromSize(size: string): string {
   const m = /^(\d+)[xX](\d+)$/.exec(size);
   if (!m) throw new ImageRequestError(`size ${JSON.stringify(size)} is not WIDTHxHEIGHT`);
   const area = Number(m[1]) * Number(m[2]);
+  if (!(area > 0)) throw new ImageRequestError(`size ${JSON.stringify(size)} has no area`);
   return area < 2 * 1024 * 1024 ? "1K" : area < 2 * 2048 * 2048 ? "2K" : "4K";
 }
 
@@ -138,8 +140,9 @@ export function planImageRequest(
 ): PlannedImageRequest {
   const model = body.model;
   if (typeof model !== "string" || !model) throw new ImageRequestError("an image request needs a model");
-  const variants = images.price_list[model];
-  if (!variants || variants.length === 0) {
+  // Own entries only: a model named like an Object.prototype member is not a price list.
+  const variants = Object.prototype.hasOwnProperty.call(images.price_list, model) ? images.price_list[model] : undefined;
+  if (!Array.isArray(variants) || variants.length === 0) {
     throw new ImageRequestError(`the node does not serve ${model} for confidential images`);
   }
   if (typeof body.prompt !== "string" || !body.prompt.trim()) throw new ImageRequestError("an image request needs a prompt");
