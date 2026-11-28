@@ -826,6 +826,8 @@ export class ConfidentialConnection {
   private serverPost: ServerPostRecord[] = [];
   /** KeyUpdates in the server's post-handshake handshake records, across record boundaries. */
   private keyUpdates = new KeyUpdateCounter();
+  /** Client records in a π_WIN batch whose proof is running. */
+  private proving = new Set<number>();
   private curAbs = -1;
   /** Inner plaintext of post-handshake server records that may hold an error head, by index. */
   private plain = new Map<number, Uint8Array>();
@@ -2015,6 +2017,11 @@ export class ConfidentialConnection {
         break;
       }
       case FRAME.PING:
+        // RFC 9113 §6.7: stream 0 and 8 bytes, else a connection error (an
+        // acknowledgement of it would be a control record the node refuses).
+        if (f.stream !== 0 || f.payload.length !== 8) {
+          throw new ResponseVerificationError(`h2: a PING on stream ${f.stream} with ${f.payload.length} bytes (RFC 9113 §6.7)`);
+        }
         if (!(f.flags & FLAG.ACK)) void this.sendCtl("ping_ack", f.payload);
         break;
       case FRAME.WINDOW_UPDATE: {
@@ -2218,11 +2225,20 @@ export class ConfidentialConnection {
     if (!this.ap && !this.failure) throw new SessionProtocolError("π_WIN before the handshake");
     const shape = checkPiWinParams(m.params, {
       anchor: this.secrets().h1,
-      lookup: (seq) => (seq >= first && seq < first + count && this.unproven.has(seq) ? this.source(seq) : undefined),
+      // A record in a batch still being proven is not proven again (a node
+      // repeating a batch would otherwise make the client prove it twice).
+      lookup: (seq) =>
+        seq >= first && seq < first + count && this.unproven.has(seq) && !this.proving.has(seq) ? this.source(seq) : undefined,
       covered,
     });
     const cur = this.cur;
-    const t = await this.proof("pi_win", "prove", m.params, { Secret: Array.from(this.secrets().clientAp1) });
+    for (const seq of covered) this.proving.add(seq);
+    let t: Awaited<ReturnType<typeof this.proof>>;
+    try {
+      t = await this.proof("pi_win", "prove", m.params, { Secret: Array.from(this.secrets().clientAp1) });
+    } finally {
+      for (const seq of covered) this.proving.delete(seq);
+    }
     (cur ?? this.cur)?.proofs.push({ ...t, purpose: "records", ...shape });
     this.event({ ev: "pi_win_ok", first_seq: first, count, windows: shape.windows });
     for (const seq of covered) {
@@ -2481,11 +2497,18 @@ export class ConfidentialConnection {
       ? Math.max(this.timeouts.responseIdle, Math.max(1, cur.offer.images?.response_idle_s ?? 300) * 1000)
       : this.timeouts.responseIdle;
     await this.until(
-      () => cur.ended || cur.reset !== undefined || errored() || beyond(),
+      () => cur.ended || cur.reset !== undefined || errored() || beyond() || this.tlsEnded,
       `the response to request ${n}`,
       idleMs,
       () => Math.max(cur.tLastData, cur.tReleased ?? 0),
     );
+    // The provider closed the connection before the response ended, with no
+    // error head and no reset: nothing more will come (no wait for the idle limit).
+    if (this.tlsEnded && !cur.ended && cur.reset === undefined && !errored() && !beyond()) {
+      throw new ResponseVerificationError(
+        `the provider closed the connection before the response to request ${n} ended (status ${cur.status ?? "none"})`,
+      );
+    }
     await this.settleRefusal(cur);
     // An error head the provider sent before it reset the stream (RFC 9113
     // §8.1: a server that answers before the request is complete resets it
@@ -2537,6 +2560,9 @@ export class ConfidentialConnection {
     for (const seq of cur.seqs) this.out.delete(seq);
     this.reader.dropBefore(this.reader.total);
     this.plain.clear();
+    // The request's server records too (an image response is megabytes): a
+    // kept connection holds none of them while it waits for the next one.
+    this.serverRecords.clear();
     this.cur = undefined;
     this.requestOpen = false;
     this.flushHeldAcks();
@@ -3073,6 +3099,12 @@ export class ConfidentialConnection {
       const take = Math.min(left, x.content.length);
       chunks.set(x.abs, take);
       left -= take;
+    }
+    // One key epoch: a record without response bytes (a KeyUpdate) inside the
+    // head would put its records under two keys, which one π_WIN cannot cover.
+    const heads = [...chunks.keys()];
+    if (heads.some((abs, i) => i > 0 && abs !== heads[i - 1]! + 1)) {
+      throw new ResponseVerificationError("the error head cannot be disclosed: a record without response bytes sits inside it");
     }
     const shape = this.checkServerWindows(m.params, chunks, keyUpdates, epochStart);
     const t = await this.proof("pi_win", "prove", m.params, { Secret: Array.from(this.secrets().serverAp0) });
