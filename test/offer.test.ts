@@ -152,6 +152,18 @@ describe("offer verification", () => {
     for (const bad of [-1, 1.5, "10"]) {
       expect(() => validateOfferShape({ ...shape, session_fee_msat: bad })).toThrow(OfferMalformedError);
     }
+    // The abandon fee is never below the session fee (either absent counts as 0).
+    for (const fees of [{}, { session_fee_msat: 0, abandon_fee_msat: 0 }, { session_fee_msat: 2000, abandon_fee_msat: 2000 }, { abandon_fee_msat: 1 }]) {
+      const ok = signedOffer(fees);
+      expect(() => verifyConfidentialOffer(ok.offer, { pinnedPubkeys: [ok.pubHex], trustedHosts: HOSTS })).not.toThrow();
+    }
+    for (const fees of [{ session_fee_msat: 2000, abandon_fee_msat: 1999 }, { session_fee_msat: 2000, abandon_fee_msat: 0 }, { session_fee_msat: 2000 }]) {
+      const below = signedOffer(fees);
+      const verify = () => verifyConfidentialOffer(below.offer, { pinnedPubkeys: [below.pubHex], trustedHosts: HOSTS });
+      expect(verify).toThrow(OfferMalformedError);
+      expect(verify).toThrow(/abandon_fee_msat \d+ is below offer\.session_fee_msat 2000/);
+      expect(() => validateOfferShape(below.offer)).toThrow(OfferMalformedError);
+    }
     // suffix_keys must be exactly the keys the chat block pins, and the block is required.
     const { chat: _chat, ...noChat } = shape as Record<string, unknown>;
     expect(() => validateOfferShape(noChat)).toThrow(/chat/);
