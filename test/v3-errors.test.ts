@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { schnorr } from "@noble/curves/secp256k1";
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils";
-import { ConfidentialConnection, depositProblems, missingLastFrameProblem, refusalMarksNodeFailure } from "../src/connection.js";
+import { ConfidentialConnection, depositProblems, missingLastFrameProblem, refusalMarksNodeFailure, sinceAnswerMs } from "../src/connection.js";
 import { canonicalJson } from "../src/canonical.js";
 import { ConnectionDepositError, TwoPcVersionMismatchError, UpgradeRequiredError } from "../src/errors.js";
 import { chatSuffixKeys } from "../src/suffix.js";
@@ -570,21 +570,34 @@ describe("depositProblems", () => {
   });
 
   it("which refusals mark row 6: a 5xx of a request that named an API key, not a Cashu token, and not wallet_busy", () => {
-    expect(refusalMarksNodeFailure({ status: 500, reason: "reservation failed" }, "sk-abc")).toBe(true);
-    expect(refusalMarksNodeFailure({ status: 503, detail: { error: { type: "wallet_busy" } } }, "sk-abc")).toBe(false);
-    expect(refusalMarksNodeFailure({ status: 500 }, "cashuBo2F0gaJhaUgA")).toBe(false);
-    expect(refusalMarksNodeFailure({ status: 500 }, undefined)).toBe(false);
-    expect(refusalMarksNodeFailure({ status: 402 }, "sk-abc")).toBe(false);
+    expect(refusalMarksNodeFailure({ status: 500, reason: "reservation failed", node_fault: true })).toBe(true);
+    expect(refusalMarksNodeFailure({ status: 503, node_fault: true })).toBe(true);
+    // The node's word decides: no flag, a 4xx, or a flag that is not `true` marks nothing.
+    expect(refusalMarksNodeFailure({ status: 500, reason: "reservation failed" })).toBe(false);
+    expect(refusalMarksNodeFailure({ status: 500, node_fault: false })).toBe(false);
+    expect(refusalMarksNodeFailure({ status: 500, node_fault: "true" })).toBe(false);
+    expect(refusalMarksNodeFailure({ status: 402, node_fault: true })).toBe(false);
+  });
+
+  it("head_written.since_answer_ms: the first idle time counts from the provider's first byte (§8.2)", () => {
+    expect(sinceAnswerMs({ type: "head_written", since_answer_ms: 4200 })).toBe(4200);
+    expect(sinceAnswerMs({ type: "head_written", since_answer_ms: 0 })).toBe(0);
+    expect(sinceAnswerMs({ type: "head_written", since_answer_ms: 600_000 })).toBe(600_000);
+    // Absent or malformed: undefined, and the connection counts from its setup.
+    for (const v of [undefined, -1, 1.5, "100", 600_001, null, true]) {
+      expect(sinceAnswerMs({ type: "head_written", since_answer_ms: v })).toBeUndefined();
+    }
+    expect(sinceAnswerMs(null)).toBeUndefined();
   });
 
   it("a connection tracks the row 6 mark: set by such a refusal, cleared by request_ok", () => {
     const c = conn(nodeSocket(() => [])) as any;
     c.cur = { n: 1, auth: "sk-abc" };
-    c.onText(JSON.stringify({ type: "request_refused", n: 1, status: 500, reason: "reservation failed" }));
+    c.onText(JSON.stringify({ type: "request_refused", n: 1, status: 500, reason: "reservation failed", node_fault: true }));
     expect(c.refused5xx).toBe(true);
     c.onText(JSON.stringify({ type: "request_ok", n: 1 }));
     expect(c.refused5xx).toBe(false);
-    c.onText(JSON.stringify({ type: "request_refused", n: 2, status: 503, reason: "busy", detail: { error: { type: "wallet_busy" } } }));
+    c.onText(JSON.stringify({ type: "request_refused", n: 2, status: 503, reason: "busy", node_fault: false, detail: { error: { type: "wallet_busy" } } }));
     expect(c.refused5xx).toBe(false);
     c.close();
   });
