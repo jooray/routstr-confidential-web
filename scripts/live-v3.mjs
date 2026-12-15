@@ -20,7 +20,7 @@
 //              on the same connection
 //
 //   CONF_NODE=http://127.0.0.1:8451 CONF_KEY=sk-… [CONF_LOW_KEY=sk-… CONF_TOPUP_CMD="…"] \
-//   CONF_MODEL=deepseek-v4-flash CONF_IMAGE_MODEL=venice-sd35 node scripts/live-v3.mjs chat-2 chat-1.1 image refused
+//   CONF_MODEL=deepseek-v4-1-flash-1214 CONF_IMAGE_MODEL=venice-sd35 node scripts/live-v3.mjs chat-2 chat-1.1 image refused
 //
 // The keys come from the environment and are never printed. CONF_TOPUP_CMD is
 // a shell command the refused case runs between the two requests (e.g. an
@@ -32,7 +32,7 @@ import { buildPinnedBody, ConfidentialConnection, createConfidentialClient, fetc
 
 const node = process.env.CONF_NODE ?? "http://127.0.0.1:8451";
 const key = process.env.CONF_KEY;
-const model = process.env.CONF_MODEL ?? "deepseek-v4-flash";
+const model = process.env.CONF_MODEL ?? "deepseek-v4-1-flash-1214";
 const imageModel = process.env.CONF_IMAGE_MODEL ?? "venice-sd35";
 const cases = process.argv.slice(2).length ? process.argv.slice(2) : ["chat-2", "chat-1.1"];
 if (!key) throw new Error("CONF_KEY is not set");

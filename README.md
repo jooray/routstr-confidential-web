@@ -288,7 +288,7 @@ const client = createConfidentialClient({
 });
 
 const stream = await client.chat.completions.create({
-  model: "deepseek-v4-flash",
+  model: "deepseek-v4-1-flash-1214",
   messages: [{ role: "user", content: "Hello" }],
   max_tokens: 512,
   stream: true,
