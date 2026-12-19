@@ -945,6 +945,21 @@ describe("http 2: the connection pool", () => {
       pool.close();
     });
 
+    it("framing 2: requests one at a time never arm a spare", async () => {
+      const pool = new ConnectionPool<FakeConn>(quiet, prewarm);
+      const conns: FakeConn[] = [];
+      for (let i = 0; i < 30; i++) {
+        const r = await request(pool, "k", "2", conns, { hold: true });
+        await tick(2);
+        expect(pool.snapshot().map((s) => s.state)).toEqual(["busy"]);
+        r.finish();
+        await tick(1);
+      }
+      expect(pool.snapshot().some((s) => s.state === "armed")).toBe(false);
+      expect(pool.unusedDepositMsats).toBe(0);
+      pool.close();
+    });
+
     it("framing 2: no spare while a connection of the key is idle; one while all are busy", async () => {
       const pool = new ConnectionPool<FakeConn>(quiet, prewarm);
       const conns: FakeConn[] = [];
@@ -954,12 +969,17 @@ describe("http 2: the connection pool", () => {
       const busy = await request(pool, "k", "2", conns, { hold: true });
       expect(busy.lease.warm).toBe("open");
       await tick();
-      expect(pool.snapshot().map((s) => s.state).sort()).toEqual(["armed", "busy"]);
-      // The burst's second request does not wait for a 2PC.
+      // One request at a time: no spare.
+      expect(pool.snapshot().map((s) => s.state)).toEqual(["busy"]);
+      const busy2 = await request(pool, "k", "2", conns, { hold: true });
+      await tick();
+      expect(pool.snapshot().map((s) => s.state).sort()).toEqual(["armed", "busy", "busy"]);
+      // The burst's next request does not wait for a 2PC.
       const burst = await request(pool, "k", "2", conns, { hold: true });
       expect(burst.lease.warm).toBe("armed");
       expect(burst.lease.conn.tOpen).toBeGreaterThan(0);
       busy.finish();
+      busy2.finish();
       burst.finish();
       pool.close();
     });
@@ -1231,13 +1251,15 @@ describe("http 2: the connection pool", () => {
       const conns: FakeConn[] = [];
       await request(pool, "k", "2", conns);
       const busy = await request(pool, "k", "2", conns, { hold: true });
+      const busy2 = await request(pool, "k", "2", conns, { hold: true });
       await tick();
-      expect(pool.snapshot().map((s) => s.state).sort()).toEqual(["armed", "busy"]);
+      expect(pool.snapshot().map((s) => s.state).sort()).toEqual(["armed", "busy", "busy"]);
       expect(pool.isBad("https://n/")).toBe(false);
       pool.markBad("https://n", "h2 not selected");
       expect(pool.isBad("https://n/")).toBe(true);
       expect(pool.isBad("https://other")).toBe(false);
-      expect(pool.snapshot().map((s) => s.state)).toEqual(["busy"]);
+      expect(pool.snapshot().map((s) => s.state)).toEqual(["busy", "busy"]);
+      busy2.finish();
       vi.useFakeTimers({ now: Date.now() + 10 * 60_000 + 1, toFake: ["Date"] });
       try {
         expect(pool.isBad("https://n")).toBe(false);

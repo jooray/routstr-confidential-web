@@ -20,9 +20,12 @@
  *   its deposit held and its 2PC preprocessing, key share and proof-channel
  *   correlations done; it is bound to the credential only, and the sidecar has
  *   no provider connection for it. Framing `"1.1"`: one spare per key while
- *   the key has traffic. Framing `"2"`: one spare per key while the key has
- *   traffic and every open connection of the key is busy, so a burst does not
- *   wait for a 2PC. A spare that is never used costs the connection deposit:
+ *   the key has traffic. Framing `"2"`: one spare per key whose requests
+ *   overlapped within `activityWindowMs` (one found every open connection of
+ *   the key in use), while every open connection of it is busy, so the next
+ *   burst does not wait for a 2PC; a client that sends one request at a time
+ *   gets none, and a spare that ages out unused is not replaced before the
+ *   key's requests overlap again (`armWithoutOpen` is a rule of its own). A spare that is never used costs the connection deposit:
  *   keys are armed only after one of their requests settled, only for nodes
  *   whose deposit is at most `prewarm.maxDepositMsat`, and a spare is retired
  *   when its key had no request for `activityWindowMs` or it reaches
@@ -263,6 +266,13 @@ interface KeyState {
   armedAt?: number;
   framing?: ConfidentialFraming;
   depositMsat: number;
+  /**
+   * When a framing-"2" request of the key last found every open connection
+   * of the key in use: the key's requests overlap. Only then is a spare
+   * beside an open connection worth its deposit; one that ages out unused
+   * clears it.
+   */
+  burstAt?: number;
 }
 
 export interface PoolLease<C extends ConnLike> {
@@ -394,6 +404,7 @@ export class ConnectionPool<C extends ConnLike = ConfidentialConnection> {
     reuse: "shared" | "none" = this.http2.reuse ?? HTTP2_DEFAULTS.reuse,
   ): Promise<PoolLease<C>> {
     const deadline = Date.now() + this.opt("acquireTimeoutMs");
+    let first = true;
     for (;;) {
       if (signal?.aborted) throw signal.reason ?? new DOMException("aborted", "AbortError");
       // Dead connections first (one may have ended without our noticing yet,
@@ -419,7 +430,14 @@ export class ConnectionPool<C extends ConnLike = ConfidentialConnection> {
           idle.state = "busy";
           return this.lease(idle, "open", reuse);
         }
+        // No idle connection, and another request holds one of the key's:
+        // real concurrent demand (noted once per request, not per wait).
+        if (first && this.entries.some((e) => mineOf(e) && !this.isSpare(e))) {
+          const k = this.keys.get(key);
+          if (k) k.burstAt = Date.now();
+        }
       }
+      first = false;
       // An armed spare, or one whose arm is still running (the wait is shorter than a cold open).
       const spare =
         this.entries.find((e) => mineOf(e) && e.state === "armed") ??
@@ -779,6 +797,10 @@ export class ConnectionPool<C extends ConnLike = ConfidentialConnection> {
       // or, with armWithoutOpen, when the key has none open.
       if (mine.length === 0) return this.pre("armWithoutOpen") === true;
       if (mine.some((e) => e.state === "idle")) return false;
+      // ... and only for a key whose requests do overlap: a client that sends
+      // one request at a time has its open connection busy during each of
+      // them and never needs a second one.
+      if (k.burstAt === undefined || now - k.burstAt >= this.pre("activityWindowMs")) return false;
       if (mine.filter((e) => !this.isSpare(e)).length >= this.opt("maxConnectionsPerKey")) return false;
     }
     return true;
@@ -799,7 +821,11 @@ export class ConnectionPool<C extends ConnLike = ConfidentialConnection> {
       const old = now - e.conn.tCreated > this.pre("maxAgeMs");
       const quiet = !k || !this.active(k, now);
       // A framing-"2" spare is for a burst: once a connection of its key is idle it is not needed.
-      if (old || quiet) this.retireSpare(e, old ? "max age" : "its key has no traffic");
+      if (old || quiet) {
+        // The burst it was armed for did not come back: no other until the key's requests overlap again.
+        if (k && e.conn.framing === "2") k.burstAt = undefined;
+        this.retireSpare(e, old ? "max age" : "its key has no traffic");
+      }
     }
     for (const [key, k] of this.keys) {
       if (!this.active(k, now) && !this.entries.some((e) => e.key === key)) this.keys.delete(key);

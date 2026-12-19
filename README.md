@@ -192,8 +192,9 @@ Other caveats:
   request with the current key, and then only while the page is visible, the
   user is active and the key's available balance covers the deposit plus one
   reservation, at most one armed connection at a time. Framing `"2"`: one is
-  armed when the key has no open connection (its last one was closed idle)
-  or every open one is busy. It does not arm if the deposit is above
+  armed when the key has no open connection (its last one was closed idle),
+  or while every open one is busy and the key's requests overlapped recently
+  (requests sent one at a time arm none beside their open connection). It does not arm if the deposit is above
   `maxDepositMsat` (default 5 sats). A failed arm backs off (30 s, doubling to
   10 min). Hiding the page closes the armed connection, and showing it again
   arms nothing until the next activity or request. It does not arm on a

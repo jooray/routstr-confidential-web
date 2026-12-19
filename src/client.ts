@@ -104,7 +104,7 @@ export interface PrewarmOptions {
   /**
    * Framing "2": keep one armed connection while the key has no open one
    * (default true), so the next message after a pause skips the 2PC
-   * preprocessing. Off: only while every open connection is busy (§9.2).
+   * preprocessing. Off: only while every open connection is busy and requests overlap (§9.2).
    */
   armWithoutOpen?: boolean;
 }
