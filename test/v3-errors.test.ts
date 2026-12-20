@@ -684,3 +684,52 @@ describe("SETTINGS acknowledgements", () => {
     expect(sent).toEqual(["settings_ack"]);
   });
 });
+
+describe("a proof channel that failed", () => {
+  const armed = (zkChan: { used: boolean; failed: boolean }) => {
+    const c = conn(nodeSocket(() => [])) as any;
+    c.phaseNow = "armed";
+    c.zkChan = { ready: async () => !zkChan.failed, close() {}, ...zkChan };
+    return c;
+  };
+
+  it("before any proof ran on it: the connection stays usable and its proofs run one by one", async () => {
+    const c = armed({ used: false, failed: true });
+    expect(c.armed).toBe(true);
+    const ran: string[] = [];
+    c.sid = "ab".repeat(32);
+    c.prover = { run: async (_url: string, p: { proof: string }) => void ran.push(p.proof) };
+    expect((await c.proof("pi_win", "prove", {})).via).toBe("socket");
+    expect(ran).toEqual(["pi_win"]);
+  });
+
+  it("after a proof ran on it: the connection takes no request", () => {
+    expect(armed({ used: true, failed: true }).usable).toBe(false);
+    expect(armed({ used: true, failed: false }).usable).toBe(true);
+  });
+});
+
+describe("accepting an image response", () => {
+  it("waits for the proof of a control record that is still being written", async () => {
+    const c = conn(nodeSocket(() => [])) as any;
+    const order: string[] = [];
+    c.sendText = (m: { type: string }) => order.push(m.type);
+    c.imagesMsat = () => 1;
+    c.noteDisclosure = () => {};
+    // A PING ACK on the outgoing chain: `unproven` only once it is encrypted.
+    c.tx = new Promise<void>((r) => setTimeout(r, 5)).then(() => {
+      c.unproven.add(9);
+      setTimeout(() => {
+        order.push("proven");
+        c.unproven.delete(9);
+        c.kick();
+      }, 5);
+    });
+    c.wait = async () => {
+      await c.tx;
+      throw new Error("stop here");
+    };
+    await expect(c.settleAccept({ n: 1, image: {} })).rejects.toThrow("stop here");
+    expect(order).toEqual(["proven", "accept"]);
+  });
+});

@@ -969,7 +969,9 @@ export class ConfidentialConnection {
       this.requests < this.maxRequests &&
       this.dataBytes < MAX_CONNECTION_DATA &&
       !(this.twoPc?.failed ?? false) &&
-      !(this.zkChan?.failed ?? false)
+      // A channel that failed before any proof ran on it is replaced by the
+      // per-proof path (`proof()`); one that failed later ended the session.
+      !(this.zkChan?.failed && this.zkChan.used)
     );
   }
 
@@ -3037,6 +3039,8 @@ export class ConfidentialConnection {
     // node whose sidecar handles a deferred accept only once every client
     // record is proven would otherwise refuse it after the image arrived.
     await this.drained();
+    // One still being written (a PING ACK the drain queued) is `unproven` only once encrypted.
+    await this.tx;
     await this.until(() => this.unproven.size === 0, "our records to be proven", this.timeouts.proof);
     for (let attempt = 0; ; attempt++) {
       await this.drained();
@@ -3063,7 +3067,8 @@ export class ConfidentialConnection {
   /** The error head (§5.4): the response HEADERS frame, which must start a record. */
   private async settleErrorHead(cur: Cur, status: number): Promise<{ receipt: ConfidentialReceipt; attestation: unknown }> {
     await this.drained();
-    // Our own records must be proven first (one π_WIN at a time).
+    // Our own records must be proven first (one π_WIN at a time), also one still being written.
+    await this.tx;
     await this.until(
       () => this.unproven.size === 0 && cur.proofs.some((p) => p.proof === "pi_win"),
       "our records to be proven",
@@ -3211,7 +3216,8 @@ export class ConfidentialConnection {
     }
     // Our own records must be proven first (one π_WIN at a time). If they are
     // not, nothing is disclosed: the caller's checks decide, as for a refusal
-    // that cannot be disclosed.
+    // that cannot be disclosed. One still being written counts too.
+    await this.tx;
     try {
       await this.until(
         () => this.unproven.size === 0 && cur.proofs.some((p) => p.proof === "pi_win"),
