@@ -11,6 +11,8 @@ import {
   offerConnectionDepositMsat,
   offerReserveMarginTokens,
   offerSessionFeeMsat,
+  ratesForPrompt,
+  reservationUsageMsats,
   type ConfidentialPriceEntry, type VerifiedOffer } from "./offer.js";
 import type { NodeModel } from "./node-api.js";
 
@@ -27,7 +29,7 @@ export interface ModelPricing {
   rateSurchargePct: number;
   /**
    * Reservation the node holds while a session for `maxTokens` is open (msat):
-   * a full-context prompt plus `maxTokens` and the offer's
+   * a full-context prompt (at the rates of the dearest tier it can reach) plus `maxTokens` and the offer's
    * `reserve_margin_tokens` at the signed rates, plus the larger of the
    * session and abandon fees. Without a context length: the model's maximum
    * cost (`sats_pricing.max_cost`) scaled by max(1, cache_write / in) (when
@@ -100,8 +102,8 @@ export function reservationMsat(
   if (limit !== undefined) {
     // The prompt is opaque and may be all prompt-cache writes: the node prices
     // it at the dearer of the input and cache-write rates.
-    const inRate = Math.max(rates.in, rates.cache_write ?? 0);
-    return Math.ceil((limit * inRate + (maxTokens + margin) * rates.out) / 1000) + fee;
+    // Long prompts may have higher rates (`tiers`): the dearest reachable ones count.
+    return reservationUsageMsats(rates, limit, maxTokens + margin) + fee;
   }
   const maxCost = maxCostSats(m);
   if (maxCost === undefined) return undefined;
@@ -160,10 +162,11 @@ export function sessionFeeMsat(offer: VerifiedOffer): number {
 
 /** msat for a usage at the signed rates (+ the session fee), as the node computes it. */
 export function costMsat(
-  rates: ConfidentialPriceEntry,
+  entry: ConfidentialPriceEntry,
   usage: { prompt_tokens: number; completion_tokens: number; cached_tokens?: number },
   feeMsat = 0,
 ): number {
+  const rates = ratesForPrompt(entry, usage.prompt_tokens);
   const cached = Math.min(Math.max(usage.cached_tokens ?? 0, 0), usage.prompt_tokens);
   const cachedRate = Math.min(rates.cached_in ?? rates.in, rates.in);
   return (

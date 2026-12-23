@@ -95,6 +95,9 @@ export {
   validateImagesOffer,
   verifyConfidentialOffer,
   verifyOfferSignature,
+  priceTiersProblem,
+  ratesForPrompt,
+  reservationUsageMsats,
 } from "./offer.js";
 export type {
   ConfidentialFraming,
@@ -103,6 +106,8 @@ export type {
   ConfidentialImageVariant,
   ConfidentialOffer,
   ConfidentialPriceEntry,
+  ConfidentialPriceTier,
+  ConfidentialRates,
   ImagePin,
   VerifiedOffer,
 } from "./offer.js";
