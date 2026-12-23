@@ -11,6 +11,8 @@ import { chooseFraming, createConfidentialClient, http2OpenFailure, type Confide
 import {
   ConfidentialError,
   ConnectionDepositError,
+  ProverError,
+  ConfidentialTimeoutError,
   NodeProtocolOutdatedError,
   OfferUnavailableError,
   RequestRefusedError,
@@ -347,6 +349,53 @@ describe("fallback from 2 to 1.1 (§2.3)", () => {
       vi.useRealTimers();
     }
     expect(framings(connect).slice(3)).toEqual(["2", "1.1"]);
+  });
+
+  it("a connection lost before its ClientHello is opened once more on 2, and does not mark 2 bad", async () => {
+    mockNodeOffer(BOTH);
+    let losses: Error[] = [];
+    const events: Record<string, unknown>[] = [];
+    const { connect } = fakeConnections(undefined, {
+      connectFails: (c) => {
+        if (c.framing !== "2" || !losses.length) return undefined;
+        c.helloSent = false;
+        return losses.shift();
+      },
+    });
+    const c = client({ onEvent: (e: Record<string, unknown>) => events.push(e) });
+    for (const loss of [
+      new SessionRejectedError("control websocket error"),
+      new ConfidentialTimeoutError("timeout waiting for ready"),
+      new ProverError("2PC websocket closed"),
+    ]) {
+      losses = [loss];
+      connect.mockClear();
+      const { r } = await chat(client());
+      expect(r.framing).toBe("2");
+      expect(framings(connect)).toEqual(["2", "2"]);
+    }
+    // Twice in a row: the request fails, and the next one still tries 2.
+    losses = [new SessionRejectedError("connection closed"), new SessionRejectedError("connection closed")];
+    connect.mockClear();
+    await expect(chat(c)).rejects.toThrow(/connection closed/);
+    expect(framings(connect)).toEqual(["2", "2"]);
+    expect(events.some((e) => e.ev === "framing_fallback")).toBe(false);
+    expect((await chat(c)).r.framing).toBe("2");
+  });
+
+  it("the node's own word before the ClientHello still decides", async () => {
+    mockNodeOffer(BOTH);
+    const { connect } = fakeConnections(undefined, {
+      connectFails: (c) => {
+        if (c.framing !== "2") return undefined;
+        c.helloSent = false;
+        const e = new SessionRejectedError("node rejected: h2 withdrawn", undefined, 400);
+        e.nodeCode = "h2_withdrawn";
+        return e;
+      },
+    });
+    expect((await chat(client())).r.framing).toBe("1.1");
+    expect(framings(connect)).toEqual(["2", "1.1"]);
   });
 
   it("the first request failing before its body was released falls back too; never after release", async () => {

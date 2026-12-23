@@ -42,6 +42,7 @@ import {
   TwoPcVersionMismatchError,
   UpgradeRequiredError,
   UpstreamImageError,
+  lostBeforeClientHello,
 } from "./errors.js";
 import { encryptedNodeTransport } from "./hosts.js";
 import {
@@ -371,13 +372,16 @@ export function chooseFraming(
  * first request was released, is one the fallback of §2.3 covers (the
  * handshake, ALPN, the connection head, the provider closing): not a refusal
  * the node gave with a status (the credential, the balance, an expired
- * offer), which another framing would not change, and not a local fault.
+ * offer), which another framing would not change, and not a connection lost
+ * before its ClientHello (`lostBeforeClientHello`): nothing had reached the
+ * provider, so its HTTP/2 is not in doubt.
  */
 export function http2OpenFailure(error: unknown): boolean {
   if (error instanceof RequestRefusedError || error instanceof ConnectionDepositError) return false;
   // The node's reservation, not the framing: "1.1" would be refused the same way.
   if (error instanceof ReservationAboveCeilingError) return false;
   if (error instanceof UpgradeRequiredError || error instanceof TwoPcVersionMismatchError) return false;
+  if (lostBeforeClientHello(error)) return false;
   // The provider refused one stream or went away: the framing worked.
   if (error instanceof StreamNotProcessedError) return false;
   // Waiting for a free connection of the pool says nothing about the framing.
@@ -825,11 +829,19 @@ export class ConfidentialClient {
     });
     const open = this.connectionOpener(offer, auth, spec.kind);
     let forced: ConfidentialFraming | undefined;
+    let lostOnce = false;
     for (let attempt = 0; ; attempt++) {
       if (signal?.aborted) throw aborted();
       const framing = forced ?? chooseFraming(offer, spec.kind, { http: this.http, oneOff, bad: pool.isBad(this.node), node: this.node });
       const fallbackTo11 = (error: unknown): boolean =>
         framing === "2" && this.http === "auto" && offerFramingsFor(offer, spec.kind).includes("1.1") && http2OpenFailure(error);
+      // Lost before anything reached the provider: once more, still on "2".
+      const reopen = (error: unknown): boolean => {
+        if (framing !== "2" || lostOnce || !lostBeforeClientHello(error)) return false;
+        lostOnce = true;
+        this.emit({ ev: "request_retry", reason: `lost before the ClientHello: ${errorText(error)}` });
+        return true;
+      };
       const traffic = pool.noteRequest(
         key,
         // Image requests never start an arm: the pool arms for chat traffic.
@@ -843,6 +855,7 @@ export class ConfidentialClient {
       } catch (error) {
         traffic.done();
         if (signal?.aborted) throw error;
+        if (reopen(error)) continue;
         if (fallbackTo11(error) && attempt < 3) {
           // §2.3: the connection failed before any request: "1.1" on the same node.
           pool.markBad(this.node, errorText(error));
@@ -929,6 +942,10 @@ export class ConfidentialClient {
         }
         if (refused || handle.bodyReleased || state.headSeen || signal?.aborted || attempt >= 3) throw error;
         const first = handle.n === 1 && lease.warm !== "open";
+        if (first && reopen(error)) {
+          state.handle = undefined;
+          continue;
+        }
         if (first && fallbackTo11(error)) {
           // §2.3: the connection failed before the body of its first request was released.
           pool.markBad(this.node, errorText(error));
