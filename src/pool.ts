@@ -249,6 +249,8 @@ interface Entry<C extends ConnLike> {
   timer?: ReturnType<typeof setTimeout>;
   /** `idle`: when the pool gives the connection up (ms since the epoch); the timer does it if it runs in time. */
   closeAt?: number;
+  /** In use when `closeUnused` ran: closed when its request ends, never kept. */
+  closing?: boolean;
 }
 
 /** What the pool knows of a key's traffic. */
@@ -621,6 +623,11 @@ export class ConnectionPool<C extends ConnLike = ConfidentialConnection> {
     const conn = entry.conn;
     const now = Date.now();
     if (!conn.idle) return this.retireQuietly(entry);
+    if (entry.closing) {
+      if (conn.armed) this.retireSpare(entry, "its settings changed");
+      else this.retire(entry, "its settings changed");
+      return;
+    }
     if (conn.armed) {
       // Its request was refused before the handshake: still armed, still a
       // spare. Kept even with pre-warming off: closing it now charges its
@@ -858,7 +865,25 @@ export class ConnectionPool<C extends ConnLike = ConfidentialConnection> {
     entry.conn.close(`armed and unused: ${why}`);
   }
 
-  /** Close every connection. */
+  /**
+   * The settings the connections were opened under changed: close those no
+   * request is on, and each of the others when its request ends. A request
+   * whose body was released is paid for whether or not its answer is read, so
+   * it is never cut off here.
+   */
+  closeUnused(): void {
+    if (this.tick) clearInterval(this.tick);
+    this.tick = undefined;
+    // First: what a key's old traffic asked for must not arm a new spare.
+    this.keys.clear();
+    for (const e of [...this.entries]) {
+      if (e.state === "idle") this.retire(e, "its settings changed");
+      else if (this.isSpare(e)) this.retireSpare(e, "its settings changed");
+      else e.closing = true;
+    }
+  }
+
+  /** Close every connection, also those a request is on. */
   close(): void {
     if (this.tick) clearInterval(this.tick);
     this.tick = undefined;

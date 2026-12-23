@@ -678,20 +678,22 @@ export class ConfidentialClient {
 
   setCredential(credential: string | undefined): void {
     // Connections hold the old credential's deposit: another key opens its own.
-    if (credential !== this.credential) this.pool.close();
+    // A request that is running finishes with the key it started with.
+    if (credential !== this.credential) this.pool.closeUnused();
     this.credential = credential;
     this.prewarmer?.activity();
   }
 
   /**
    * The framing setting: `"auto"` (the offer's choice, with fallback), `"2"`,
-   * or `"1.1"` (HTTP/2 off). Open and armed connections are closed.
+   * or `"1.1"` (HTTP/2 off). Connections no request is on are closed; a
+   * request that is running finishes on its own.
    */
   setHttp(http: "auto" | ConfidentialFraming): void {
     if (http !== "auto" && http !== "2" && http !== "1.1") throw new ConfidentialError("not_configured", `http is not "auto", "2" or "1.1"`);
     if (http === this.http) return;
     this.http = http;
-    this.pool.close();
+    this.pool.closeUnused();
     this.prewarmer?.activity();
   }
 

@@ -199,6 +199,47 @@ describe("framing 2 connections", () => {
     expect(c.connections()).toMatchObject([{ http: "2", state: "idle", requests: 3 }]);
   });
 
+  it("changing the key or the framing lets a running request finish, then closes its connection", async () => {
+    for (const change of [(c: ConfidentialClient) => c.setCredential("sk-y"), (c: ConfidentialClient) => c.setHttp("1.1")]) {
+      mockNodeOffer();
+      let end!: () => void;
+      const gate = new Promise<void>((r) => (end = r));
+      const conns: any[] = [];
+      fakeConnections((conn) => (conns.push(conn), conns.length === 1 ? { released: true, wait: gate } : {}));
+      const c = client();
+      const running = chat(c);
+      await vi.waitFor(() => expect(conns).toHaveLength(1), { timeout: 20_000 });
+      change(c);
+      expect(conns[0].failure).toBeUndefined();
+      // A request meanwhile does not share the old connection.
+      expect((await chat(c)).text).toBe("hi");
+      expect(conns[1]).not.toBe(conns[0]);
+      end();
+      expect((await running).text).toBe("hi");
+      await settle();
+      expect(conns[0].failure?.message).toMatch(/settings changed/);
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("changing the key closes idle connections at once; close() ends running requests", async () => {
+    mockNodeOffer();
+    const conns: any[] = [];
+    let wait: Promise<void> | undefined;
+    fakeConnections((conn) => (conns.push(conn), { wait }));
+    const c = client();
+    await chat(c);
+    expect(c.connections()).toMatchObject([{ state: "idle" }]);
+    c.setCredential("sk-y");
+    expect(conns[0].failure).toBeDefined();
+    expect(c.connections()).toHaveLength(0);
+    wait = new Promise(() => {});
+    void chat(c).catch(() => {});
+    await vi.waitFor(() => expect(conns).toHaveLength(2), { timeout: 20_000 });
+    c.close();
+    expect(conns[1].failure).toBeDefined();
+  });
+
   it("does not reuse a connection past its idle time when the timer did not run (the machine slept)", async () => {
     mockNodeOffer();
     const { connect } = fakeConnections();
