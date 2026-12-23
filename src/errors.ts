@@ -34,6 +34,7 @@ export const CONFIDENTIAL_ERROR_CODES = [
   "pinned_parameter",
   "upstream_error",
   "reservation_above_ceiling",
+  "upstream_lost",
 ] as const;
 
 export type ConfidentialErrorCode = (typeof CONFIDENTIAL_ERROR_CODES)[number];
@@ -152,6 +153,18 @@ export function lostBeforeClientHello(error: unknown): boolean {
   }
   if (error instanceof ConfidentialError) return error.code === "timeout" || error.code === "prover_failed";
   return !(error instanceof DOMException);
+}
+
+/**
+ * The provider's connection broke in the middle of the answer (the node's
+ * `upstream_lost`, PROTOCOL-V3 §12.9): the body was released, so the request
+ * is charged and is never run again by itself.
+ */
+export class UpstreamLostError extends ConfidentialError {
+  constructor(message: string, detail?: string) {
+    super("upstream_lost", message, detail);
+    this.name = "UpstreamLostError";
+  }
 }
 
 /** The node/sidecar rejected the session with an explicit `{type:"error"}`. */

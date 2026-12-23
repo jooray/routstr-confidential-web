@@ -227,6 +227,11 @@ Other caveats:
 - **Per message**: the provider-reported usage at the offer's signed rates (msat
   per 1k tokens), plus `session_fee_msat` **once per connection** (at its
   first settlement). Each answer shows its exact cost from the signed receipt.
+- **Long prompts**: a model may have higher rates above a prompt length
+  (`price_list[model].tiers`, thresholds `above`). A prompt over a threshold,
+  cached tokens included, pays that tier's rates for all its tokens
+  (`ratesForPrompt`); balance estimates and ceilings use the dearest rates a
+  full-context prompt can reach.
 - **Connection deposit** (`connection_deposit_msat`): reserved at a
   connection's setup, released by its first settled request (the receipt says
   `deposit_released_msat`), kept when the connection ends without one (an
@@ -264,7 +269,11 @@ Other caveats:
   `offer_changed`: the library refetches the offer and retries once),
   `ConnectionDepositError` (the deposit is not funded, or above the maximum),
   `NodeProtocolOutdatedError` (a v2 node), `UpgradeRequiredError` (426),
-  `TwoPcVersionMismatchError`, `ReservationAboveCeilingError`.
+  `TwoPcVersionMismatchError`, `ReservationAboveCeilingError`. A
+  `SessionRejectedError` with `nodeCode` `node_stopping`: the node is
+  restarting and signed that the request cost nothing.
+- `UpstreamLostError` (`upstream_lost`): the provider's connection broke
+  before the answer was complete; the request is charged in full.
 - **After the release nothing is sent again.** Every error a request throws
   once its body was released towards the provider (or a response head was
   seen) carries `mayHaveReachedProvider: true` (not enumerable;
