@@ -197,6 +197,19 @@ describe("framing 2 connections", () => {
     expect(c.connections()).toMatchObject([{ http: "2", state: "idle", requests: 3 }]);
   });
 
+  it("does not reuse a connection past its idle time when the timer did not run (the machine slept)", async () => {
+    mockNodeOffer();
+    const { connect } = fakeConnections();
+    const c = client();
+    expect((await chat(c)).r.connection).toBe("new");
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now + 60_000);
+    expect((await chat(c)).r.connection).toBe("reused");
+    clock.mockImplementation(() => now + 3_600_000);
+    expect((await chat(c)).r.connection).toBe("new");
+    expect(connect).toHaveBeenCalledTimes(2);
+  });
+
   it("opens a second connection for an overlapping request", async () => {
     mockNodeOffer();
     let free!: () => void;

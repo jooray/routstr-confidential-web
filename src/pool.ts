@@ -247,6 +247,8 @@ interface Entry<C extends ConnLike> {
   /** Resolves when a spare's arm ended (either way). */
   armed?: Promise<boolean>;
   timer?: ReturnType<typeof setTimeout>;
+  /** `idle`: when the pool gives the connection up (ms since the epoch); the timer does it if it runs in time. */
+  closeAt?: number;
 }
 
 /** What the pool knows of a key's traffic. */
@@ -418,6 +420,14 @@ export class ConnectionPool<C extends ConnLike = ConfidentialConnection> {
           this.backoff(e.key);
           this.retireQuietly(e);
         } else if (e.state === "idle" && !e.conn.idle) this.retireQuietly(e);
+        // Timers do not run while the machine sleeps: a connection past its
+        // time is most likely dead at the node, and a request on it would only
+        // find out after a long wait.
+        else if (e.state === "idle" && e.closeAt !== undefined && Date.now() >= e.closeAt) this.retire(e, "idle");
+        // The same for a spare the housekeeping should have retired long ago.
+        else if (e.state === "armed" && Date.now() - e.conn.tCreated > this.pre("maxAgeMs") + 2 * this.pre("tickMs")) {
+          this.retireSpare(e, "max age");
+        }
       }
       const mineOf = (e: Entry<C>) => e.key === key && e.conn.framing === framing;
       // `reuse: none` is enforced here too, not only when a request ends: an
@@ -631,6 +641,7 @@ export class ConnectionPool<C extends ConnLike = ConfidentialConnection> {
     const closeAt = conn.tLastSettled + idleFor;
     if (closeAt <= now) return this.retire(entry, "idle");
     entry.state = "idle";
+    entry.closeAt = closeAt;
     entry.timer = setTimeout(() => {
       if (entry.state === "idle") this.retire(entry, "idle");
     }, closeAt - now);
