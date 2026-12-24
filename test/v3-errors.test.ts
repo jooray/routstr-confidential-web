@@ -207,7 +207,7 @@ describe("caller aborts", () => {
   });
 });
 
-describe("close() ends the waits it leaves (review finding 22)", () => {
+describe("close() ends the waits it leaves", () => {
   it("a proof or top-up waiting on the proof channel is rejected at once", async () => {
     const ch = new ProofChannel({} as WasmHost);
     (ch as unknown as { used: boolean }).used = true;

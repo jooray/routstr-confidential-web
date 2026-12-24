@@ -93,7 +93,7 @@ const status429 = new Uint8Array([0x08, 0x03, ...new TextEncoder().encode("429")
 const tick = () => new Promise((r) => setTimeout(r, 5));
 
 describe("framing 2: the provider's frames during a request", () => {
-  it("an error head followed by RST_STREAM(NO_ERROR) in one record is disclosed (finding 18)", async () => {
+  it("an error head followed by RST_STREAM(NO_ERROR) in one record is disclosed", async () => {
     const { conn, wire } = connection();
     const h = conn.request({ model: "cheap", maxTokens: 16, body: body() });
     await tick();

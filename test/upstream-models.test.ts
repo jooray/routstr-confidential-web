@@ -35,7 +35,7 @@ describe("upstream_models", () => {
     }
   });
 
-  it("only a provider prefix may differ from the public id (finding 17)", () => {
+  it("only a provider prefix may differ from the public id", () => {
     const one = (pub: string, id: string) => upstreamModelsProblem({ price_list: { [pub]: RATES }, upstream_models: { [pub]: id } });
     expect(one("llama-3.2-1b-instruct", "@cf/meta/llama-3.2-1b-instruct")).toBeUndefined();
     expect(one("lfm-2.5-2.6b:free", "liquid/lfm-2.5-2.6b:free")).toBeUndefined();
