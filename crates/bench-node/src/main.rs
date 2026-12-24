@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use futures::{SinkExt, StreamExt};
-use p256::elliptic_curve::sec1::ToEncodedPoint;
+use p256::elliptic_curve::sec1::ToSec1Point;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -31,7 +31,7 @@ const TH_SF: [u8; 32] = [0x22; 32];
 
 fn server_share() -> [u8; 65] {
     let p = p256::ProjectivePoint::GENERATOR * p256::Scalar::from(5u64);
-    p.to_affine().to_encoded_point(false).as_bytes().try_into().unwrap()
+    p.to_affine().to_sec1_point(false).as_bytes().try_into().unwrap()
 }
 
 fn arg(args: &[String], flag: &str) -> Option<String> {

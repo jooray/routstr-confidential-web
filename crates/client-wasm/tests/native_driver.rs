@@ -68,8 +68,8 @@ fn cmd(input: &driver::Input, v: Value) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn twopc_driver_against_node_party() {
-    use p256::elliptic_curve::sec1::ToEncodedPoint;
-    let s = (p256::ProjectivePoint::GENERATOR * p256::Scalar::from(9u64)).to_affine().to_encoded_point(false);
+    use p256::elliptic_curve::sec1::ToSec1Point;
+    let s = (p256::ProjectivePoint::GENERATOR * p256::Scalar::from(9u64)).to_affine().to_sec1_point(false);
     let s: [u8; 65] = s.as_bytes().try_into().unwrap();
     let (th_sh, th_sf) = ([3u8; 32], [4u8; 32]);
 

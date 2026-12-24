@@ -125,11 +125,10 @@ use mpz_fields::p256::P256 as Fp;
 use mpz_ot::{chou_orlandi, ferret, kos};
 use mpz_ot_core::rcot::{RCOTReceiver, RCOTReceiverOutput, RCOTSender, RCOTSenderOutput};
 use p256::elliptic_curve::PrimeField;
-use p256::elliptic_curve::bigint::U256;
 use p256::elliptic_curve::group::Group;
 use p256::elliptic_curve::ops::Reduce;
-use p256::elliptic_curve::sec1::{FromEncodedPoint, ToEncodedPoint};
-use p256::{AffinePoint, EncodedPoint, ProjectivePoint, Scalar};
+use p256::elliptic_curve::sec1::{FromSec1Point, ToSec1Point};
+use p256::{AffinePoint, FieldBytes, ProjectivePoint, Scalar, Sec1Point};
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 use sha2::{Digest, Sha256};
@@ -806,8 +805,8 @@ fn parse_point(b: &[u8]) -> Result<ProjectivePoint> {
     if b.len() != 65 || b[0] != 0x04 {
         return Err(Error::Input("point must be 65-byte uncompressed SEC1".into()));
     }
-    let ep = EncodedPoint::from_bytes(b).map_err(|_| Error::Input("bad SEC1 point".into()))?;
-    let ap: Option<AffinePoint> = AffinePoint::from_encoded_point(&ep).into();
+    let ep = Sec1Point::from_bytes(b).map_err(|_| Error::Input("bad SEC1 point".into()))?;
+    let ap: Option<AffinePoint> = AffinePoint::from_sec1_point(&ep).into();
     let ap = ap.ok_or_else(|| Error::Input("point not on P-256".into()))?;
     let p = ProjectivePoint::from(ap);
     if bool::from(p.is_identity()) {
@@ -817,7 +816,7 @@ fn parse_point(b: &[u8]) -> Result<ProjectivePoint> {
 }
 
 fn encode_point(p: &ProjectivePoint) -> [u8; 65] {
-    let ep = p.to_affine().to_encoded_point(false);
+    let ep = p.to_affine().to_sec1_point(false);
     ep.as_bytes().try_into().expect("65 bytes")
 }
 
@@ -852,7 +851,7 @@ fn ks_challenge(rparams: &[u8; 32], com: &[u8; 32], p_n: &[u8; 65], r: &[u8; 65]
 
 /// The challenge as a scalar: the 32 bytes as a big-endian integer mod n.
 fn ks_scalar(e: &[u8; 32]) -> Scalar {
-    <Scalar as Reduce<U256>>::reduce_bytes(&(*e).into())
+    <Scalar as Reduce<FieldBytes>>::reduce(&(*e).into())
 }
 
 /// N: the Schnorr proof of knowledge of `a` with `P_N = a·G`, non-interactive
@@ -1295,9 +1294,15 @@ impl Party {
             // At most a few garblings at once in the process, whatever the
             // number of sessions (each is a CPU-bound burst).
             let permit = garble_slots().acquire().await.map_err(perr("garbling slot"))?;
+            // The slot goes with the job: dropping this future (the client
+            // left) does not stop the garbling, so it must not free its slot.
             #[allow(unused_mut)]
-            let (k, mut tables) = rt::spawn_blocking(garble_job).await.map_err(perr("garbling task"))?;
-            drop(permit);
+            let (k, mut tables) = rt::spawn_blocking(move || {
+                let (_permit, mut garble_job) = (permit, garble_job);
+                garble_job()
+            })
+            .await
+            .map_err(perr("garbling task"))?;
             #[cfg(test)]
             if let Cheat::CorruptGate(s) | Cheat::CorruptControlBits(s) = cheat {
                 let r = lay.shapes[s].ands.clone();
@@ -1931,7 +1936,7 @@ impl Party {
         } else {
             q
         };
-        let ep = Zeroizing::new(q.to_encoded_point(false));
+        let ep = Zeroizing::new(q.to_sec1_point(false));
         drop(q);
         #[allow(unused_mut)]
         let mut x = SecretFp(fp_from_be(ep.x().ok_or_else(|| Error::Protocol("identity".into()))?)?);

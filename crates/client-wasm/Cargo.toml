@@ -40,7 +40,7 @@ tokio = { version = "1.38", features = ["full"] }
 sha2 = "0.10"
 mpz-core = { git = "https://github.com/jooray/mpz2", rev = "eba78e02cb237cf1501ff0d8a492ef5fc849e135" }
 mpz-fields = { git = "https://github.com/jooray/mpz2", rev = "eba78e02cb237cf1501ff0d8a492ef5fc849e135" }
-p256 = { version = "0.13", default-features = false, features = ["arithmetic", "std"] }
+p256 = { version = "0.14", default-features = false, features = ["arithmetic", "std"] }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "0.3"

@@ -13,12 +13,11 @@
 
 use mpz_core::Block;
 use mpz_fields::p256::P256 as Fp;
-use p256::elliptic_curve::bigint::U256;
 use p256::elliptic_curve::group::Group;
 use p256::elliptic_curve::ops::Reduce;
-use p256::elliptic_curve::sec1::{FromEncodedPoint, ToEncodedPoint};
+use p256::elliptic_curve::sec1::{FromSec1Point, ToSec1Point};
 use p256::elliptic_curve::PrimeField;
-use p256::{AffinePoint, EncodedPoint, ProjectivePoint, Scalar};
+use p256::{AffinePoint, FieldBytes, ProjectivePoint, Scalar, Sec1Point};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use twopc::gc;
@@ -80,7 +79,7 @@ fn scalar(v: &Value) -> Scalar {
     Option::from(Scalar::from_repr(bytes::<32>(v).into())).expect("below n")
 }
 fn sec1(p: &ProjectivePoint) -> [u8; 65] {
-    p.to_affine().to_encoded_point(false).as_bytes().try_into().unwrap()
+    p.to_affine().to_sec1_point(false).as_bytes().try_into().unwrap()
 }
 
 const KS_PROOF_TAG: &[u8] = b"routstr-twopc-split key-share proof";
@@ -97,12 +96,12 @@ fn ks_verify(rp: &[u8; 32], com: &[u8; 32], msg: &[u8]) -> bool {
     let Ok(msg) = <&[u8; 129]>::try_from(msg) else { return false };
     let p_n: [u8; 65] = msg[..65].try_into().unwrap();
     let e: [u8; 32] = msg[65..97].try_into().unwrap();
-    let Ok(ep) = EncodedPoint::from_bytes(p_n) else { return false };
-    let Some(point) = Option::<AffinePoint>::from(AffinePoint::from_encoded_point(&ep)) else { return false };
+    let Ok(ep) = Sec1Point::from_bytes(p_n) else { return false };
+    let Some(point) = Option::<AffinePoint>::from(AffinePoint::from_sec1_point(&ep)) else { return false };
     let Some(sv) = Option::<Scalar>::from(Scalar::from_repr(<[u8; 32]>::try_from(&msg[97..]).unwrap().into())) else {
         return false;
     };
-    let r = ProjectivePoint::GENERATOR * sv - ProjectivePoint::from(point) * <Scalar as Reduce<U256>>::reduce_bytes(&e.into());
+    let r = ProjectivePoint::GENERATOR * sv - ProjectivePoint::from(point) * <Scalar as Reduce<FieldBytes>>::reduce(&e.into());
     p_n[0] == 4 && !bool::from(r.is_identity()) && ks_challenge(rp, com, &p_n, &sec1(&r)) == e
 }
 
@@ -229,7 +228,7 @@ fn key_share_proof() {
     let e = ks_challenge(&rp, &com, &p_n, &r);
     assert_eq!(<[u8; 32]>::from(Sha256::digest(&input)), e);
     assert_eq!(hex::encode(e), s(&ks["e"]));
-    let sv = k + <Scalar as Reduce<U256>>::reduce_bytes(&e.into()) * a_n;
+    let sv = k + <Scalar as Reduce<FieldBytes>>::reduce(&e.into()) * a_n;
     assert_eq!(hex::encode(sv.to_repr()), s(&ks["s"]));
     // N's message (129 bytes) verifies; the joint point is P_C + P_N.
     let msg = hex::decode(s(&ks["n_message"])).unwrap();
